@@ -3,6 +3,9 @@ import { createServer as createViteServer } from "vite";
 import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
+import dotenv from "dotenv";
+
+dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,7 +80,7 @@ async function startServer() {
   const app = express();
   app.use(express.json());
 
-  // API Routes
+  // API Routes - MUST be before Vite middleware
   app.post("/api/login", (req, res) => {
     let { username, password } = req.body;
     username = username?.trim();
@@ -117,7 +120,7 @@ async function startServer() {
       const result = db.prepare(
         "INSERT INTO transactions (total, tax, discount, payment_method, user_id) VALUES (?, ?, ?, ?, ?)"
       ).run(total, tax, discount, payment_method, user_id);
-      
+
       const transactionId = result.lastInsertRowid;
 
       // 2. Process items and update stock
@@ -150,13 +153,13 @@ async function startServer() {
 
   app.get("/api/reports/dashboard", (req, res) => {
     const today = new RegExp('^' + new Date().toISOString().split('T')[0]);
-    
+
     // Simple daily stats
     const transactions = db.prepare(`
-      SELECT t.*, 
-             (SELECT SUM(ti.quantity * p.cost_price) 
-              FROM transaction_items ti 
-              JOIN products p ON ti.product_id = p.id 
+      SELECT t.*,
+             (SELECT SUM(ti.quantity * p.cost_price)
+              FROM transaction_items ti
+              JOIN products p ON ti.product_id = p.id
               WHERE ti.transaction_id = t.id) as total_cost
       FROM transactions t
       WHERE t.created_at >= date('now', 'start of day')
@@ -188,7 +191,7 @@ async function startServer() {
         ORDER BY total_sold DESC
         LIMIT 5
     `).all();
-    
+
     const todaySales = db.prepare("SELECT SUM(total) as total FROM transactions WHERE created_at >= date('now', 'start of day')").get() as any;
 
     res.json({
@@ -198,7 +201,67 @@ async function startServer() {
     });
   });
 
-  // Vite middleware for development
+  app.post("/api/ai/chat", async (req, res) => {
+    const { message, context, apiKey } = req.body;
+    console.log("AI Chat Request:", { message, context, hasApiKey: !!apiKey });
+    try {
+        const { getBisnisBuddyResponse } = await import("./src/services/geminiService.js");
+        const response = await getBisnisBuddyResponse(message, context, apiKey);
+        console.log("AI Response:", response);
+        res.json({ response });
+    } catch (error) {
+        console.error("AI Chat Error:", error);
+        res.status(500).json({ error: "AI failed" });
+    }
+  });
+
+  app.post("/api/ai/validate-key", async (req, res) => {
+    const { apiKey } = req.body;
+    console.log("Validate Key Request:", { hasApiKey: !!apiKey, keyPrefix: apiKey ? apiKey.substring(0, 10) : 'none' });
+    
+    if (!apiKey) {
+      return res.status(400).json({ valid: false, error: "API Key diperlukan" });
+    }
+
+    try {
+      // Test the API key using gemini-1.5-flash model
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: "Hello" }] }]
+          })
+        }
+      );
+
+      const data = await response.json();
+      console.log("Validate Key Response:", { status: response.status, valid: !!data });
+
+      if (response.ok) {
+        res.json({ valid: true, message: "API Key valid" });
+      } else {
+        const errorMsg = data.error?.message || "API Key tidak valid";
+        // Check if it's a quota error - API key is valid but quota exceeded
+        if (errorMsg.includes("quota") || errorMsg.includes("RESOURCE_EXHAUSTED")) {
+          console.log("API Key valid but quota exceeded");
+          res.json({ 
+            valid: true, 
+            message: "API Key valid, tetapi kuota gratis habis. Silakan upgrade ke plan berbayar.",
+            quotaExceeded: true
+          });
+        } else {
+          res.status(401).json({ valid: false, error: errorMsg });
+        }
+      }
+    } catch (error: any) {
+      console.error("Validate Key Error:", error);
+      res.status(500).json({ valid: false, error: "Gagal validasi API Key: " + error.message });
+    }
+  });
+
+  // Vite middleware for development - MUST be after API routes
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -211,17 +274,6 @@ async function startServer() {
       res.sendFile(path.join(__dirname, "dist", "index.html"));
     });
   }
-
-  app.post("/api/ai/chat", async (req, res) => {
-    const { message, context } = req.body;
-    try {
-        const { getBisnisBuddyResponse } = await import("./src/services/geminiService.ts");
-        const response = await getBisnisBuddyResponse(message, context);
-        res.json({ response });
-    } catch (error) {
-        res.status(500).json({ error: "AI failed" });
-    }
-  });
 
   const PORT = 3000;
   app.listen(PORT, "0.0.0.0", () => {

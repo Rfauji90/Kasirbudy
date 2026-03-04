@@ -4,29 +4,33 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  LayoutDashboard, 
-  ShoppingCart, 
-  Package, 
-  MessageSquare, 
-  LogOut, 
-  Search, 
-  Plus, 
-  Minus, 
-  Trash2, 
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Package,
+  MessageSquare,
+  LogOut,
+  Search,
+  Plus,
+  Minus,
+  Trash2,
   AlertTriangle,
   TrendingUp,
   Wallet,
   User as UserIcon,
   ChevronRight,
-  Send
+  Send,
+  Settings,
+  Key,
+  CheckCircle,
+  XCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User, Product, CartItem, DashboardData } from './types';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'cashier' | 'inventory' | 'chat'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'cashier' | 'inventory' | 'chat' | 'settings'>('dashboard');
   const [loginData, setLoginData] = useState({ username: '', password: '' });
   const [error, setError] = useState('');
 
@@ -48,6 +52,23 @@ export default function App() {
   const [chatInput, setChatInput] = useState('');
   const [isAiLoading, setIsAiLoading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Settings State
+  const [apiKey, setApiKey] = useState('');
+  const [inputApiKey, setInputApiKey] = useState('');
+  const [apiKeyStatus, setApiKeyStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle');
+  const [apiKeyMessage, setApiKeyMessage] = useState('');
+
+  useEffect(() => {
+    // Load API key from localStorage on mount
+    const savedApiKey = localStorage.getItem('gemini_api_key');
+    if (savedApiKey) {
+      setApiKey(savedApiKey);
+      setInputApiKey(savedApiKey);
+      setApiKeyStatus('valid');
+      setApiKeyMessage('API Key tersimpan dan siap digunakan');
+    }
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -194,7 +215,7 @@ export default function App() {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMsg, context })
+        body: JSON.stringify({ message: userMsg, context, apiKey })
       });
       const data = await res.json();
       setChatMessages(prev => [...prev, { role: 'ai', text: data.response }]);
@@ -203,6 +224,62 @@ export default function App() {
     } finally {
       setIsAiLoading(false);
     }
+  };
+
+  const validateApiKey = async () => {
+    if (!inputApiKey.trim()) {
+      setApiKeyStatus('invalid');
+      setApiKeyMessage('API Key tidak boleh kosong');
+      return;
+    }
+
+    setApiKeyStatus('validating');
+    setApiKeyMessage('Memvalidasi API Key...');
+
+    try {
+      console.log('Validating API Key:', inputApiKey.trim().substring(0, 10) + '...');
+      const res = await fetch('/api/ai/validate-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: inputApiKey.trim() })
+      });
+      
+      // Check if response is ok before parsing JSON
+      if (!res.ok) {
+        const errorText = await res.text();
+        console.error('Server error response:', errorText);
+        throw new Error('Server returned ' + res.status + ': ' + errorText);
+      }
+      
+      const data = await res.json();
+      console.log('Validation response:', data);
+
+      if (data.valid) {
+        setApiKeyStatus('valid');
+        setApiKeyMessage(data.quotaExceeded 
+          ? 'API Key valid, tetapi kuota gratis habis. Upgrade ke plan berbayar untuk melanjutkan.'
+          : 'API Key valid! Tersimpan di browser ini.'
+        );
+        setApiKey(inputApiKey.trim());
+        localStorage.setItem('gemini_api_key', inputApiKey.trim());
+        console.log('API Key saved to localStorage');
+      } else {
+        setApiKeyStatus('invalid');
+        setApiKeyMessage('API Key tidak valid: ' + data.error);
+      }
+    } catch (err: any) {
+      console.error('Validation error:', err);
+      setApiKeyStatus('invalid');
+      setApiKeyMessage('Gagal terhubung ke server: ' + err.message);
+    }
+  };
+
+  const handleClearApiKey = () => {
+    setApiKey('');
+    setInputApiKey('');
+    setApiKeyStatus('idle');
+    setApiKeyMessage('');
+    localStorage.removeItem('gemini_api_key');
   };
 
   if (!user) {
@@ -294,12 +371,19 @@ export default function App() {
               <span className="hidden lg:block font-medium">Stok</span>
             </button>
           )}
-          <button 
+          <button
             onClick={() => setActiveTab('chat')}
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === 'chat' ? 'bg-emerald-500/10 text-emerald-500' : 'hover:bg-zinc-800'}`}
           >
             <MessageSquare size={20} />
             <span className="hidden lg:block font-medium">BisnisBuddy AI</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('settings')}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === 'settings' ? 'bg-emerald-500/10 text-emerald-500' : 'hover:bg-zinc-800'}`}
+          >
+            <Settings size={20} />
+            <span className="hidden lg:block font-medium">Pengaturan</span>
           </button>
         </nav>
 
@@ -689,6 +773,130 @@ export default function App() {
                   <Send size={18} />
                 </button>
               </form>
+            </motion.div>
+          )}
+
+          {activeTab === 'settings' && (
+            <motion.div
+              key="settings"
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+              className="h-full flex flex-col max-w-4xl mx-auto p-8"
+            >
+              <header className="mb-8 flex items-center gap-4">
+                <div className="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center">
+                  <Settings className="text-white" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-bold text-white italic serif">Pengaturan</h2>
+                  <p className="text-xs text-zinc-500">Kelola konfigurasi aplikasi</p>
+                </div>
+              </header>
+
+              <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-8 space-y-6">
+                <div>
+                  <div className="flex items-center gap-3 mb-4">
+                    <Key className="text-emerald-500" size={20} />
+                    <h3 className="text-lg font-bold text-white">API Key Gemini</h3>
+                  </div>
+                  <p className="text-sm text-zinc-500 mb-4">
+                    Masukkan API Key Google Gemini Anda untuk menggunakan fitur BisnisBuddy AI. 
+                    API Key akan disimpan di browser ini dan tidak dikirim ke server kami.
+                  </p>
+                  
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium text-zinc-400 mb-2">
+                        Gemini API Key
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="AIzaSy..."
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500 transition-all font-mono text-sm"
+                        value={inputApiKey}
+                        onChange={e => setInputApiKey(e.target.value)}
+                      />
+                    </div>
+
+                    {apiKeyMessage && (
+                      <div className={`flex items-center gap-2 text-sm ${
+                        apiKeyStatus === 'valid' ? 'text-emerald-500' :
+                        apiKeyStatus === 'invalid' ? 'text-red-500' :
+                        'text-zinc-500'
+                      }`}>
+                        {apiKeyStatus === 'valid' && <CheckCircle size={16} />}
+                        {apiKeyStatus === 'invalid' && <XCircle size={16} />}
+                        {apiKeyStatus === 'validating' && (
+                          <div className="w-4 h-4 border-2 border-zinc-600 border-t-emerald-500 rounded-full animate-spin" />
+                        )}
+                        <span>{apiKeyMessage}</span>
+                      </div>
+                    )}
+
+                    <div className="flex gap-3">
+                      <button
+                        onClick={validateApiKey}
+                        disabled={apiKeyStatus === 'validating'}
+                        className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-800 disabled:text-zinc-600 text-white font-bold px-6 py-3 rounded-xl transition-all flex items-center gap-2"
+                      >
+                        {apiKeyStatus === 'validating' ? (
+                          <>
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            Memvalidasi...
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle size={18} />
+                            Validasi & Simpan
+                          </>
+                        )}
+                      </button>
+
+                      {apiKey && (
+                        <button
+                          onClick={handleClearApiKey}
+                          className="bg-zinc-800 hover:bg-red-500/20 hover:text-red-500 text-zinc-400 font-bold px-6 py-3 rounded-xl transition-all flex items-center gap-2"
+                        >
+                          <Trash2 size={18} />
+                          Hapus API Key
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-zinc-800 pt-6">
+                  <h4 className="text-sm font-bold text-white mb-3">Cara Mendapatkan API Key:</h4>
+                  <ol className="text-sm text-zinc-500 space-y-2 list-decimal list-inside">
+                    <li>Buka <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" className="text-emerald-500 hover:underline">Google AI Studio</a></li>
+                    <li>Login dengan akun Google Anda</li>
+                    <li>Klik "Create API Key" atau salin API Key yang sudah ada</li>
+                    <li>Tempelkan API Key di form di atas</li>
+                  </ol>
+                </div>
+
+                {apiKey && (
+                  <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4">
+                    <p className="text-sm text-emerald-500 flex items-center gap-2">
+                      <CheckCircle size={16} />
+                      <span>API Key aktif! BisnisBuddy AI siap digunakan.</span>
+                    </p>
+                    <p className="text-xs text-zinc-500 mt-2">
+                      API Key tersimpan: {apiKey.substring(0, 10)}...
+                    </p>
+                  </div>
+                )}
+
+                {!apiKey && apiKeyStatus === 'idle' && (
+                  <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4">
+                    <p className="text-sm text-amber-500 flex items-center gap-2">
+                      <AlertTriangle size={16} />
+                      <span>Belum ada API Key yang disimpan. Silakan masukkan API Key Anda.</span>
+                    </p>
+                  </div>
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

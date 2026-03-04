@@ -1,9 +1,9 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
-
-export const getBisnisBuddyResponse = async (userPrompt: string, businessContext: any) => {
-  const model = "gemini-3.1-pro-preview";
+export const getBisnisBuddyResponse = async (userPrompt: string, businessContext: any, apiKey?: string) => {
+  const key = apiKey || process.env.GEMINI_API_KEY || "";
+  const ai = new GoogleGenAI({ apiKey: key });
+  const model = "gemini-1.5-flash";
   
   const systemInstruction = `
 Anda adalah 'BisnisBuddy', chatbot AI yang terintegrasi dengan database aplikasi POS. Peran Anda adalah sebagai analis bisnis dan asisten operasional.
